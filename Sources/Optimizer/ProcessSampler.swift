@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Darwin
 
 /// One app's aggregated footprint. Helper processes (Electron renderers, etc.)
@@ -79,10 +79,38 @@ final class ProcessSampler {
             .map { $0 }
     }
 
-    /// Sends a signal to every process in the group. SIGTERM by default,
-    /// SIGKILL when `force` is true. Returns the number of pids signalled OK.
+    /// Quits an app group the way macOS does.
+    ///
+    /// Apps (anything inside an .app bundle) are quit through their main
+    /// process only — `terminate()` is the same request as ⌘Q, and
+    /// `forceTerminate()` the same as Force Quit — so the app shuts its own
+    /// helper processes down in order. Signalling every pid at once (what this
+    /// used to do) killed the renderer/GPU helpers of Chromium and Electron
+    /// apps while the main process lived on, leaving a blank white window.
+    ///
+    /// Background processes with no app object fall back to SIGTERM / SIGKILL.
+    /// Returns the number of processes asked to quit.
     @discardableResult
     func kill(_ group: ProcGroup, force: Bool) -> Int {
+        if let path = group.iconPath, path.hasSuffix(".app") {
+            let target = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+            let apps = NSWorkspace.shared.runningApplications.filter {
+                $0.bundleURL?.resolvingSymlinksInPath().path == target
+            }
+            if !apps.isEmpty {
+                var ok = 0
+                for app in apps where force ? app.forceTerminate() : app.terminate() { ok += 1 }
+                if force {
+                    // With the main process gone, sweep up any helper that
+                    // didn't exit on its own.
+                    let pids = group.pids
+                    DispatchQueue.global().asyncAfter(deadline: .now() + 2) {
+                        for pid in pids where pid > 0 { Darwin.kill(pid, SIGKILL) }
+                    }
+                }
+                return ok
+            }
+        }
         let sig = force ? SIGKILL : SIGTERM
         var ok = 0
         for pid in group.pids where pid > 0 {

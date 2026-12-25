@@ -268,6 +268,23 @@ if let idx = CommandLine.arguments.firstIndex(of: "--render-main"),
     exit(0)
 }
 
+// Quit a running app's whole group the way the Running Apps page does:
+// `Optimizer --quit-app <AppName> [--force]`.
+if let idx = CommandLine.arguments.firstIndex(of: "--quit-app"),
+   idx + 1 < CommandLine.arguments.count {
+    let name = CommandLine.arguments[idx + 1]
+    let force = CommandLine.arguments.contains("--force")
+    MainActor.assumeIsolated {
+        let sampler = ProcessSampler()
+        guard let group = sampler.sample().first(where: { $0.name == name }) else {
+            print("not running: \(name)"); exit(1)
+        }
+        print("\(name): \(group.pids.count) processes, asked \(sampler.kill(group, force: force)) to quit")
+        RunLoop.main.run(until: Date().addingTimeInterval(4))
+    }
+    exit(0)
+}
+
 // List removable apps: `Optimizer --list-apps`.
 if CommandLine.arguments.contains("--list-apps") {
     for app in AppUninstaller.installedApps() {
