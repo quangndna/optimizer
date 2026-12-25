@@ -12,15 +12,15 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-TEAM="${LUMEN_TEAM:-448LBGWBYM}"
-SIGN_ID="${LUMEN_SIGN_IDENTITY:-Developer ID Application: Affitor LLC ($TEAM)}"
-PROFILE="${LUMEN_NOTARY_PROFILE:-affitor-notary}"
+TEAM="${OPTIMIZER_TEAM:-448LBGWBYM}"
+SIGN_ID="${OPTIMIZER_SIGN_IDENTITY:-Developer ID Application: Affitor LLC ($TEAM)}"
+PROFILE="${OPTIMIZER_NOTARY_PROFILE:-affitor-notary}"
 VERSION="${1:-0.1.0}"
-DMG="dist/Lumen.dmg"
+DMG="dist/Optimizer.dmg"
 
 echo "▶ build + sign for distribution"
 echo "  identity: $SIGN_ID"
-LUMEN_SIGN_IDENTITY="$SIGN_ID" ./scripts/build-app.sh release
+OPTIMIZER_SIGN_IDENTITY="$SIGN_ID" ./scripts/build-app.sh release
 
 echo "▶ package .dmg"
 ./scripts/make-dmg.sh
@@ -36,7 +36,7 @@ if xcrun notarytool history --keychain-profile "$PROFILE" >/dev/null 2>&1; then
   xcrun stapler validate "$DMG" && echo "✓ notarized + stapled"
   echo ""
   echo "✓ $DMG is ready to ship. Attach it to a GitHub release:"
-  echo "  gh release create v$VERSION \"$DMG\" --title \"Lumen v$VERSION\" --generate-notes"
+  echo "  gh release create v$VERSION \"$DMG\" --title \"Optimizer v$VERSION\" --generate-notes"
 else
   echo ""
   echo "⚠ Notary profile '$PROFILE' not found — DMG is signed but NOT notarized."

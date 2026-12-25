@@ -1,3 +1,62 @@
+# Optimizer
+
+A free macOS app that lives in the menu bar: live CPU / memory / disk
+monitoring, a disk cleaner, and an **app uninstaller** that removes an app
+together with the files it leaves in `~/Library`.
+
+Optimizer is built on [Lumen](https://github.com/sonpiaz/lumen) by Son Nguyen
+(MIT License — see `LICENSE`).
+
+## Menu bar
+
+A ring filled to the memory % plus the number. The ring's colour follows
+macOS **memory pressure** (what Activity Monitor uses), not the raw % — macOS
+keeps RAM full of cache on purpose: green = normal, orange = warning,
+red = critical. Hover for details; click for the panel.
+
+## Panel — quick tasks
+
+Three tabs, everything one click away:
+
+- **Activity** — CPU / Memory / Disk rings and the heaviest apps (quit with ⏏,
+  ⌥-click to force quit).
+- **Storage** — free space and the known junk (caches, logs, npm / Bun /
+  Gradle caches, Xcode data, Trash), each cleanable in one click.
+- **Uninstall** — apps sorted by size; tap one to see its leftovers and
+  uninstall in place.
+
+## Main window — when you want to look closely
+
+Open from the panel (**Open Optimizer**) or by launching the app. A
+frosted-glass window with a sidebar:
+
+- **Overview** — CPU and memory with 3-minute history charts, disk usage, the
+  heaviest apps, and shortcuts into maintenance.
+- **Running Apps** — every app (or every process) with CPU and memory, search,
+  sorting, Quit / Force Quit, Reveal, and Uninstall from the right-click menu.
+- **Clean Up** — the full home-folder scan: what fills the disk, drill-down,
+  and the cleanable list.
+- **Uninstall Apps** — review everything that will go: the bundle plus caches,
+  preferences, containers, group containers, saved state, web data, launch
+  agents, logs and crash reports. Items matched only by the app's name are
+  tagged "by name". Everything goes to the **Trash** (Put Back restores it),
+  a running app is quit first, and Apple's own apps are never listed.
+
+## Build
+
+```sh
+./scripts/build-app.sh          # → dist/Optimizer.app
+```
+
+Grant **Full Disk Access** in System Settings → Privacy & Security for complete
+results. Debug helpers: `--list-apps`, `--leftovers /Applications/X.app`
+(read-only preview of an uninstall), `--render-main`, `--render-panel`,
+`--render-menubar-options`.
+
+---
+
+*The original Lumen README follows.*
+
 <img src="docs/icon.png" width="104" align="right" alt="Lumen app icon" />
 
 # Lumen — a beautiful macOS menu bar system monitor

@@ -11,7 +11,8 @@ final class MenuBarController: NSObject, NSWindowDelegate {
     private var panel: NSPanel?
     private var outsideClickMonitor: Any?
     private var timer: Timer?
-    private lazy var storage = StorageWindowController(themeStore: themeStore)
+    private lazy var state = AppState(monitor: monitor, themeStore: themeStore)
+    private lazy var mainWindow = MainWindowController(state: state)
 
     func install() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -40,19 +41,29 @@ final class MenuBarController: NSObject, NSWindowDelegate {
 
     private func updateTitle() {
         guard let button = statusItem?.button else { return }
-        button.image = nil   // no decorative sparkline — just the labelled number
+        let sys = monitor.system
 
-        // RAM % is the number that predicts "out of application memory". Labelled
-        // so it's unmistakable, and calm by default: monochrome until the genuine
-        // danger zone, so it isn't red all day at normal-but-high usage.
-        let ram = Int(monitor.system.ramPercent.rounded())
-        var attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
-        ]
-        if ram >= 96 { attrs[.foregroundColor] = NSColor.systemRed }
-        else if ram >= 90 { attrs[.foregroundColor] = NSColor.systemOrange }
-        button.attributedTitle = NSAttributedString(string: "RAM \(ram)%", attributes: attrs)
+        // A ring filled to the memory %, plus the number. Ring colour follows
+        // macOS memory pressure: green normal, orange warning, red critical.
+        let ramLevel = monitor.memoryPressure
+        let ringColor: NSColor = switch ramLevel {
+        case .normal: .systemGreen
+        case .warning: .systemOrange
+        case .critical: .systemRed
+        }
+        button.image = MenuBarIcon.image(style: .ringPercent, percent: sys.ramPercent, level: ramLevel,
+                                         tint: ringColor)
+        button.imagePosition = .imageOnly
+        button.title = ""
+
+        let free = sys.diskTotalBytes &- sys.diskUsedBytes
+        button.toolTip = "Memory \(Int(sys.ramPercent.rounded()))% · \(Fmt.bytes(sys.ramUsedBytes)) of \(Fmt.compact(sys.ramTotalBytes)) · pressure \(ramLevel.name)\n"
+            + "CPU \(Int(sys.cpuPercent.rounded()))%\n"
+            + "Disk \(Fmt.compact(free)) free of \(Fmt.compact(sys.diskTotalBytes))"
     }
+
+    /// Opens the main window, optionally on a given section.
+    func openMain(_ section: AppSection? = nil) { mainWindow.show(section) }
 
     // MARK: Panel
 
@@ -65,7 +76,7 @@ final class MenuBarController: NSObject, NSWindowDelegate {
     }
 
     private func showPanel() {
-        monitor.processesActive = true
+        monitor.panelVisible = true
         monitor.refreshProcesses()
 
         let view = PanelView(monitor: monitor, themeStore: themeStore, onQuit: { [weak self] in
@@ -73,7 +84,13 @@ final class MenuBarController: NSObject, NSWindowDelegate {
             NSApp.terminate(nil)
         }, onOpenStorage: { [weak self] in
             self?.dismissPanel()
-            self?.storage.show()
+            self?.mainWindow.show(.storage)
+        }, onOpenMain: { [weak self] in
+            self?.dismissPanel()
+            self?.mainWindow.show()
+        }, state: state, onOpenSection: { [weak self] section in
+            self?.dismissPanel()
+            self?.mainWindow.show(section)
         })
         let hosting = NSHostingView(rootView: view)
         hosting.setFrameSize(hosting.fittingSize)
@@ -118,6 +135,6 @@ final class MenuBarController: NSObject, NSWindowDelegate {
         }
         panel?.orderOut(nil)
         panel = nil
-        monitor.processesActive = false
+        monitor.panelVisible = false
     }
 }

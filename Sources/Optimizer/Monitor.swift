@@ -7,18 +7,48 @@ import Combine
 @MainActor
 final class Monitor: ObservableObject {
     @Published private(set) var system: SystemStats = .zero
+    /// macOS's own memory-pressure level (what Activity Monitor colours by).
+    /// A high RAM % is normal on macOS — it uses free memory as cache — so
+    /// status colours follow pressure, not the percentage.
+    @Published private(set) var memoryPressure: StatusLevel = .normal
+    /// Every app/process group the user can see, heaviest memory first.
     @Published private(set) var processes: [ProcGroup] = []
+    /// Recent CPU and memory %, oldest first, one sample per refresh.
+    @Published private(set) var cpuHistory: [Double] = []
+    @Published private(set) var ramHistory: [Double] = []
+    static let historyLength = 90   // 3 minutes at the 2 s cadence
 
-    /// When false, process sampling is skipped to stay idle-cheap.
-    var processesActive = false
+    /// The menu-bar panel's short list.
+    var topProcesses: [ProcGroup] { Array(processes.prefix(8)) }
+
+    /// Process sampling runs only while the panel or the main window is open,
+    /// to stay idle-cheap.
+    var panelVisible = false
+    var windowVisible = false
+    var processesActive: Bool { panelVisible || windowVisible }
 
     private let systemSampler = SystemSampler()
     private let processSampler = ProcessSampler()
 
     func refresh() {
         system = systemSampler.sample()
+        memoryPressure = Self.readMemoryPressure()
+        cpuHistory = Array((cpuHistory + [system.cpuPercent]).suffix(Self.historyLength))
+        ramHistory = Array((ramHistory + [system.ramPercent]).suffix(Self.historyLength))
         if processesActive {
             processes = processSampler.sample()
+        }
+    }
+
+    /// kern.memorystatus_vm_pressure_level: 1 normal, 2 warning, 4 critical.
+    static func readMemoryPressure() -> StatusLevel {
+        var level: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        guard sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &size, nil, 0) == 0 else { return .normal }
+        switch level {
+        case 4...: return .critical
+        case 2...: return .warning
+        default: return .normal
         }
     }
 
@@ -43,6 +73,11 @@ final class Monitor: ObservableObject {
             g("Finder", 496, 0, "/System/Library/CoreServices/Finder.app"),
             g("Notes", 110, 0, "/System/Applications/Notes.app")
         ]
+        cpuHistory = (0..<Self.historyLength).map { i -> Double in
+            let t = Double(i)
+            return 35.0 + 18.0 * sin(t / 6.0) + Double(i % 7)
+        }
+        ramHistory = (0..<Self.historyLength).map { i -> Double in 50.0 + 4.0 * sin(Double(i) / 15.0) }
     }
 
     @discardableResult

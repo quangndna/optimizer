@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds Vitals.app — a menu-bar macOS bundle around the SPM executable.
+# Builds Optimizer.app — a menu-bar macOS bundle around the SPM executable.
 # Usage: ./scripts/build-app.sh [debug|release]
 set -euo pipefail
 
@@ -7,8 +7,8 @@ CONFIG="${1:-release}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-APP_NAME="Lumen"
-BUNDLE_ID="com.sonpiaz.lumen"
+APP_NAME="Optimizer"
+BUNDLE_ID="com.quangndna.optimizer"
 DIST="$ROOT/dist"
 APP="$DIST/$APP_NAME.app"
 CONTENTS="$APP/Contents"
@@ -26,10 +26,10 @@ mkdir -p "$MACOS" "$RESOURCES"
 cp "$BIN" "$MACOS/$APP_NAME"
 
 # App icon (regenerate from the master PNG if missing).
-if [ ! -f "$ROOT/icon/Lumen.icns" ] && [ -f "$ROOT/icon/Lumen-1024.png" ]; then
+if [ ! -f "$ROOT/icon/Optimizer.icns" ] && [ -f "$ROOT/icon/Optimizer-1024.png" ]; then
   "$ROOT/scripts/make-icon.sh" >/dev/null 2>&1 || true
 fi
-[ -f "$ROOT/icon/Lumen.icns" ] && cp "$ROOT/icon/Lumen.icns" "$RESOURCES/Lumen.icns"
+[ -f "$ROOT/icon/Optimizer.icns" ] && cp "$ROOT/icon/Optimizer.icns" "$RESOURCES/Optimizer.icns"
 
 cat > "$CONTENTS/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -46,19 +46,19 @@ cat > "$CONTENTS/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
-  <key>CFBundleIconFile</key><string>Lumen</string>
-  <key>CFBundleIconName</key><string>Lumen</string>
+  <key>CFBundleIconFile</key><string>Optimizer</string>
+  <key>CFBundleIconName</key><string>Optimizer</string>
 </dict>
 </plist>
 PLIST
 
-# Sign with LUMEN_SIGN_IDENTITY when set (release.sh passes the Developer ID
+# Sign with OPTIMIZER_SIGN_IDENTITY when set (release.sh passes the Developer ID
 # identity); otherwise prefer a stable Apple Development identity so local
 # rebuilds keep a consistent code identity. Falls back to ad-hoc.
-SIGN_IDENTITY="${LUMEN_SIGN_IDENTITY:-}"
+SIGN_IDENTITY="${OPTIMIZER_SIGN_IDENTITY:-}"
 if [ -z "$SIGN_IDENTITY" ]; then
   SIGN_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null \
-    | grep -oE '"Apple Development: [^"]+"' | head -1 | tr -d '"')"
+    | grep -oE '"Apple Development: [^"]+"' | head -1 | tr -d '"' || true)"
 fi
 
 if [ -n "$SIGN_IDENTITY" ]; then

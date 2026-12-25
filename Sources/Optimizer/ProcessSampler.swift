@@ -10,6 +10,9 @@ struct ProcGroup: Identifiable {
     var cpuPercent: Double  // sum across the group's processes (can exceed 100)
     var pids: [pid_t]
     var iconPath: String?   // .app bundle (or executable) path, for the app icon
+
+    /// A real app (lives in an .app bundle) rather than a background daemon.
+    var isApp: Bool { iconPath?.hasSuffix(".app") ?? false }
 }
 
 /// Samples per-process memory (phys_footprint) + CPU via libproc.
@@ -18,7 +21,7 @@ final class ProcessSampler {
     private var prevCPUTime: [pid_t: UInt64] = [:]   // pid -> cumulative ns
     private var prevTimestamp: UInt64 = 0            // mach uptime ns
 
-    func sample(limit: Int = 8) -> [ProcGroup] {
+    func sample(limit: Int = .max) -> [ProcGroup] {
         let now = DispatchTime.now().uptimeNanoseconds
         let elapsed = prevTimestamp == 0 ? 0 : (now > prevTimestamp ? now - prevTimestamp : 0)
 

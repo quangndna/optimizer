@@ -12,21 +12,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let controller = MenuBarController()
         controller.install()
         menuBar = controller
+        // Launched by hand (Finder, Spotlight, Dock) rather than at login:
+        // show the window, since the menu bar item can hide behind the notch.
+        let args = CommandLine.arguments
+        if let i = args.firstIndex(of: "--open-window") {
+            let section = i + 1 < args.count ? AppSection(rawValue: args[i + 1]) : nil
+            controller.openMain(section)
+        } else if args.contains("--open-uninstall") {
+            controller.openMain(.uninstall)
+        } else if !Self.launchedAsLoginItem {
+            controller.openMain()
+        }
+    }
+
+    /// Opening the app again while it runs brings the main window back.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        menuBar?.openMain()
+        return false
+    }
+
+    private static var launchedAsLoginItem: Bool {
+        guard let event = NSAppleEventManager.shared().currentAppleEvent else { return false }
+        return event.eventID == kAEOpenApplication
+            && event.paramDescriptor(forKeyword: keyAELaunchedAsLogInItem)?.enumCodeValue == keyAELaunchedAsLogInItem
     }
 }
 
-// Debug: open the Storage window directly with a live scan. `Lumen --open-storage`.
-if CommandLine.arguments.contains("--open-storage") {
-    let app = NSApplication.shared
-    let storage = MainActor.assumeIsolated { () -> StorageWindowController in
-        app.setActivationPolicy(.regular)
-        let s = StorageWindowController(themeStore: ThemeStore())
-        s.show()
-        return s
-    }
-    _ = storage
-    app.run()
-}
 
 // Render each cosmic theme's panel to <dir>/<id>.png for visual comparison.
 if let idx = CommandLine.arguments.firstIndex(of: "--render-themes"),
@@ -65,7 +76,7 @@ if let idx = CommandLine.arguments.firstIndex(of: "--render-themes"),
     exit(0)
 }
 
-// Render the app icon to a 1024px PNG: `Lumen --render-icon <out.png>`.
+// Render the app icon to a 1024px PNG: `Optimizer --render-icon <out.png>`.
 if let idx = CommandLine.arguments.firstIndex(of: "--render-icon"),
    idx + 1 < CommandLine.arguments.count {
     let outPath = CommandLine.arguments[idx + 1]
@@ -91,7 +102,7 @@ if let idx = CommandLine.arguments.firstIndex(of: "--render-icon"),
     exit(0)
 }
 
-// Headless UI render: `Lumen --render-panel <out.png> [themeId]` renders the
+// Headless UI render: `Optimizer --render-panel <out.png> [themeId]` renders the
 // dropdown panel with representative data — verify the design without Screen
 // Recording permission.
 if let idx = CommandLine.arguments.firstIndex(of: "--render-panel"),
@@ -104,7 +115,29 @@ if let idx = CommandLine.arguments.firstIndex(of: "--render-panel"),
         app.setActivationPolicy(.accessory)
         let monitor = Monitor()
         monitor.loadPreviewData()
-        let host = NSHostingView(rootView: PanelView(monitor: monitor, themeStore: ThemeStore(theme: theme), onQuit: {}))
+        // Optional 4th argument: activity | storage | uninstall (live data).
+        let tabArg = idx + 3 < CommandLine.arguments.count ? PanelTab(rawValue: CommandLine.arguments[idx + 3]) : nil
+        let store = ThemeStore(theme: theme)
+        let state = AppState(monitor: monitor, themeStore: store)
+        if let tabArg {
+            UserDefaults.standard.set(tabArg.rawValue, forKey: "panelTab")
+            if tabArg == .storage { state.storage.quickScan() }
+            if tabArg == .uninstall {
+                state.uninstall.loadApps()
+                if CommandLine.arguments.count > idx + 4,
+                   let app = AppUninstaller.makeApp(URL(fileURLWithPath: CommandLine.arguments[idx + 4])) {
+                    state.uninstall.select(app)
+                }
+            }
+            let deadline = Date().addingTimeInterval(30)
+            while Date() < deadline && (state.storage.quickScanning || state.uninstall.loadingApps
+                                        || state.uninstall.scanningLeftovers) {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+            }
+            RunLoop.main.run(until: Date().addingTimeInterval(1.5))
+        }
+        let host = NSHostingView(rootView: PanelView(monitor: monitor, themeStore: store, onQuit: {},
+                                                     state: tabArg == nil ? nil : state))
         host.frame = NSRect(origin: .zero, size: host.fittingSize)
 
         // Render inside an offscreen window so SwiftUI lays out + draws.
@@ -188,7 +221,116 @@ if let idx = CommandLine.arguments.firstIndex(of: "--render-storage"),
     exit(0)
 }
 
-// Verify the real home scan end-to-end: `Lumen --scan-home`.
+// Headless render of the main window on live data:
+// `Optimizer --render-main <out.png> [overview|activity|storage|uninstall] [/Applications/X.app]`.
+if let idx = CommandLine.arguments.firstIndex(of: "--render-main"),
+   idx + 1 < CommandLine.arguments.count {
+    let args = CommandLine.arguments
+    let outPath = args[idx + 1]
+    let section = idx + 2 < args.count ? (AppSection(rawValue: args[idx + 2]) ?? .overview) : .overview
+    let appPath = idx + 3 < args.count ? args[idx + 3] : nil
+    MainActor.assumeIsolated {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        let monitor = Monitor()
+        monitor.windowVisible = true
+        for _ in 0..<12 {   // build up a little history
+            monitor.refresh()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.25))
+        }
+        let state = AppState(monitor: monitor, themeStore: ThemeStore(theme: .vercel))
+        state.go(section)
+        if let appPath { state.openUninstaller(forBundleAt: appPath) }
+        let deadline = Date().addingTimeInterval(section == .storage ? 90 : 15)
+        while Date() < deadline && (state.uninstall.loadingApps || state.uninstall.scanningLeftovers
+                                    || state.storage.phase == .scanning) {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(1.0))
+        let host = NSHostingView(rootView: MainView(state: state))
+        host.frame = NSRect(x: 0, y: 0, width: 1040, height: 680)
+        let window = NSWindow(contentRect: host.frame,
+                              styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
+                              backing: .buffered, defer: false)
+        window.titlebarAppearsTransparent = true
+        window.contentView = host
+        window.setFrameOrigin(NSPoint(x: -10_000, y: -10_000))
+        window.orderFront(nil)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.8))
+        if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+            host.cacheDisplay(in: host.bounds, to: rep)
+            if let data = rep.representation(using: .png, properties: [:]) {
+                try? data.write(to: URL(fileURLWithPath: outPath))
+                print("wrote \(outPath)")
+            }
+        }
+    }
+    exit(0)
+}
+
+// List removable apps: `Optimizer --list-apps`.
+if CommandLine.arguments.contains("--list-apps") {
+    for app in AppUninstaller.installedApps() {
+        print("\(app.name)  [\(app.bundleId ?? "no bundle id")]  \(app.url.path)")
+    }
+    exit(0)
+}
+
+// Show what uninstalling would remove, without touching anything:
+// `Optimizer --leftovers /Applications/Some.app`.
+if let idx = CommandLine.arguments.firstIndex(of: "--leftovers"),
+   idx + 1 < CommandLine.arguments.count {
+    let url = URL(fileURLWithPath: CommandLine.arguments[idx + 1])
+    guard let app = AppUninstaller.makeApp(url) else { print("not an .app: \(url.path)"); exit(1) }
+    print("\(app.name)  [\(app.bundleId ?? "no bundle id")]  protected: \(AppUninstaller.isProtected(app))")
+    print(String(format: "%10@  %@", Fmt.bytes(UInt64(AppUninstaller.itemSize(url))) as NSString, "Application  " + url.path))
+    for l in AppUninstaller.leftovers(for: app, installed: AppUninstaller.installedApps()) {
+        let tag = l.match == .appName ? " (by name)" : ""
+        print(String(format: "%10@  %@", Fmt.bytes(UInt64(max(0, l.size))) as NSString, "\(l.category)\(tag)  \(l.url.path)"))
+    }
+    exit(0)
+}
+
+// Headless render of the Uninstall window with an app selected:
+// `Optimizer --render-uninstall <out.png> [/Applications/Some.app]`.
+if let idx = CommandLine.arguments.firstIndex(of: "--render-uninstall"),
+   idx + 1 < CommandLine.arguments.count {
+    let outPath = CommandLine.arguments[idx + 1]
+    let appPath = idx + 2 < CommandLine.arguments.count ? CommandLine.arguments[idx + 2] : nil
+    MainActor.assumeIsolated {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        let model = UninstallModel()
+        model.loadApps()
+        if let appPath, let target = AppUninstaller.makeApp(URL(fileURLWithPath: appPath)) {
+            model.select(target)
+        }
+        // Let the background listing and leftover scan finish.
+        let deadline = Date().addingTimeInterval(15)
+        while Date() < deadline && (model.loadingApps || model.scanningLeftovers) {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(1.5))
+        let host = NSHostingView(rootView: UninstallView(model: model, themeStore: ThemeStore(theme: .vercel)))
+        host.frame = NSRect(x: 0, y: 0, width: 820, height: 580)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+        window.contentView = host
+        window.setFrameOrigin(NSPoint(x: -10_000, y: -10_000))
+        window.orderFront(nil)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+            host.cacheDisplay(in: host.bounds, to: rep)
+            if let data = rep.representation(using: .png, properties: [:]) {
+                try? data.write(to: URL(fileURLWithPath: outPath))
+                print("wrote \(outPath)")
+            }
+        }
+    }
+    exit(0)
+}
+
+// Verify the real home scan end-to-end: `Optimizer --scan-home`.
 if CommandLine.arguments.contains("--scan-home") {
     let scanner = DiskScanner()
     let start = ProcessInfo.processInfo.systemUptime
@@ -210,7 +352,7 @@ if CommandLine.arguments.contains("--scan-home") {
     exit(0)
 }
 
-// Verify the scanner's byte math against `du`: `Lumen --scan-test <path>`.
+// Verify the scanner's byte math against `du`: `Optimizer --scan-test <path>`.
 if let idx = CommandLine.arguments.firstIndex(of: "--scan-test"),
    idx + 1 < CommandLine.arguments.count {
     let path = CommandLine.arguments[idx + 1]
@@ -220,32 +362,47 @@ if let idx = CommandLine.arguments.firstIndex(of: "--scan-test"),
     exit(0)
 }
 
-// Headless menu-bar preview: renders the labelled "RAM xx%" on a dark bar,
-// showing the calm default (white) and the danger state (red, only ≥96%).
-if let idx = CommandLine.arguments.firstIndex(of: "--render-menubar"),
+// Preview every menu bar style at the three status levels, on dark and light
+// menu bars: `Optimizer --render-menubar-options <out.png>`.
+if let idx = CommandLine.arguments.firstIndex(of: "--render-menubar-options"),
    idx + 1 < CommandLine.arguments.count {
     let outPath = CommandLine.arguments[idx + 1]
     MainActor.assumeIsolated {
-        let scale: CGFloat = 4
-        let w: CGFloat = 200, h: CGFloat = 24
+        let scale: CGFloat = 3
+        let labelW: CGFloat = 170, colW: CGFloat = 92, rowH: CGFloat = 30
+        let samples: [(Double, StatusLevel, Double, StatusLevel, String)] = [
+            (62, .normal, 30, .normal, "Normal"), (79, .warning, 72, .warning, "Warning"),
+            (94, .critical, 95, .critical, "Critical")]
+        let styles = MenuBarStyle.allCases
+        let w = labelW + colW * 6 + 10
+        let h = rowH * CGFloat(styles.count + 1)
         let img = NSImage(size: NSSize(width: w * scale, height: h * scale))
         img.lockFocus()
-        NSColor(white: 0.13, alpha: 1).setFill()
-        NSRect(x: 0, y: 0, width: w * scale, height: h * scale).fill()
-        let ctx = NSGraphicsContext.current?.cgContext
-        ctx?.scaleBy(x: scale, y: scale)
-        let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
-        // Normal usage → plain white (no more red at 85%).
-        ("RAM 85%" as NSString).draw(at: NSPoint(x: 10, y: (h - 14) / 2),
-            withAttributes: [.font: font, .foregroundColor: NSColor.white])
-        NSColor(white: 1, alpha: 0.25).set()
-        NSRect(x: 92, y: 6, width: 1, height: h - 12).fill()
-        // Genuine danger zone → red (only ≥96%).
-        ("RAM 97%" as NSString).draw(at: NSPoint(x: 108, y: (h - 14) / 2),
-            withAttributes: [.font: font, .foregroundColor: NSColor.systemRed])
+        NSGraphicsContext.current?.cgContext.scaleBy(x: scale, y: scale)
+        NSColor(white: 0.97, alpha: 1).setFill(); NSRect(x: 0, y: 0, width: w, height: h).fill()
+        let hdr: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: NSColor.darkGray]
+        ("Dark menu bar" as NSString).draw(at: NSPoint(x: labelW + colW * 1.5 - 35, y: h - rowH + 9), withAttributes: hdr)
+        ("Light menu bar" as NSString).draw(at: NSPoint(x: labelW + colW * 4.5 - 38, y: h - rowH + 9), withAttributes: hdr)
+        for (r, style) in styles.enumerated() {
+            let y = h - rowH * CGFloat(r + 2)
+            (style.label as NSString).draw(at: NSPoint(x: 10, y: y + 8), withAttributes:
+                [.font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: NSColor.black])
+            for (half, name) in [NSAppearance.Name.darkAqua, .aqua].enumerated() {
+                NSAppearance(named: name)!.performAsCurrentDrawingAppearance {
+                    let x0 = labelW + CGFloat(half) * colW * 3
+                    (name == .darkAqua ? NSColor(white: 0.14, alpha: 1) : NSColor(white: 0.90, alpha: 1)).setFill()
+                    NSRect(x: x0, y: y + 2, width: colW * 3 - 4, height: rowH - 4).fill()
+                    for (c, smp) in samples.enumerated() {
+                        let icon = MenuBarIcon.image(style: style, percent: smp.0, level: smp.1,
+                                                     cpuPercent: smp.2, cpuLevel: smp.3)
+                        icon.draw(in: NSRect(x: x0 + CGFloat(c) * colW + 10, y: y + (rowH - icon.size.height) / 2,
+                                             width: icon.size.width, height: icon.size.height))
+                    }
+                }
+            }
+        }
         img.unlockFocus()
-        if let tiff = img.tiffRepresentation,
-           let rep = NSBitmapImageRep(data: tiff),
+        if let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
            let data = rep.representation(using: .png, properties: [:]) {
             try? data.write(to: URL(fileURLWithPath: outPath))
             print("wrote \(outPath)")
@@ -254,7 +411,7 @@ if let idx = CommandLine.arguments.firstIndex(of: "--render-menubar"),
     exit(0)
 }
 
-// Headless verification path: `Lumen --selftest` prints one sample and exits.
+// Headless verification path: `Optimizer --selftest` prints one sample and exits.
 // Used to validate the Mach/libproc math against `top`/`vm_stat` without a UI.
 if CommandLine.arguments.contains("--selftest") {
     MainActor.assumeIsolated {

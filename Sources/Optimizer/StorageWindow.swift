@@ -16,6 +16,9 @@ final class StorageModel: ObservableObject {
     @Published var progressBytes: Int64 = 0
     @Published var needsFullDiskAccess = false
     @Published var cleaning: Set<String> = []
+    /// The menu-bar panel's light scan: just the known cleanup targets, no
+    /// walk of the whole home folder.
+    @Published var quickScanning = false
 
     private var scanner: DiskScanner?
     private var progressTimer: Timer?
@@ -30,6 +33,21 @@ final class StorageModel: ObservableObject {
     }
 
     func startIfNeeded() { if phase == .idle { rescan() } }
+
+    func quickScan() {
+        guard !quickScanning, phase != .scanning else { return }
+        quickScanning = true
+        capacity = DiskScanner().capacity()
+        Task.detached(priority: .userInitiated) {
+            let recl = DiskScanner().computeReclaimables()
+            await MainActor.run {
+                self.quickScanning = false
+                guard self.phase != .scanning else { return }   // a full scan will fill it in
+                let extra = self.reclaimables.filter { $0.id == "node_modules" }
+                self.reclaimables = (recl + extra).sorted { $0.size > $1.size }
+            }
+        }
+    }
 
     func rescan() {
         scanner?.isCancelled = true
@@ -132,6 +150,7 @@ final class StorageModel: ObservableObject {
             alert.addButton(withTitle: "Clean")
         }
         alert.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)   // may be asked from the menu-bar panel
         guard alert.runModal() == .alertFirstButtonReturn else { return }
 
         cleaning.insert(item.id)
@@ -175,42 +194,5 @@ final class StorageModel: ObservableObject {
         guard let items = try? fm.contentsOfDirectory(
             at: dir, includingPropertiesForKeys: nil, options: []) else { return }
         for item in items { try? fm.removeItem(at: item) }
-    }
-}
-
-// MARK: - Window
-
-@MainActor
-final class StorageWindowController {
-    private var window: NSWindow?
-    private let model = StorageModel()
-    private let themeStore: ThemeStore
-
-    init(themeStore: ThemeStore) { self.themeStore = themeStore }
-
-    func show() {
-        if let window {
-            NSApp.activate(ignoringOtherApps: true)
-            window.makeKeyAndOrderFront(nil)
-            model.startIfNeeded()
-            return
-        }
-        let host = NSHostingView(rootView: StorageView(model: model, themeStore: themeStore))
-        let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 720, height: 580),
-            styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
-            backing: .buffered, defer: false)
-        win.title = "Lumen — Storage"
-        win.titlebarAppearsTransparent = true
-        win.toolbarStyle = .unified
-        win.isOpaque = false                 // let the frosted glass show the desktop
-        win.backgroundColor = .clear
-        win.contentView = host
-        win.isReleasedWhenClosed = false
-        win.center()
-        window = win
-        NSApp.activate(ignoringOtherApps: true)
-        win.makeKeyAndOrderFront(nil)
-        model.rescan()
     }
 }

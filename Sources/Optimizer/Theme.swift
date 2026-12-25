@@ -107,7 +107,7 @@ struct WallpaperBackdrop: View {
 @MainActor
 final class ThemeStore: ObservableObject {
     @Published var theme: Theme
-    private let key = "lumen.theme"
+    private let key = "optimizer.theme"
 
     init() {
         let id = UserDefaults.standard.string(forKey: key) ?? "vercel"

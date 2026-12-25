@@ -5,6 +5,9 @@ import AppKit
 struct StorageView: View {
     @ObservedObject var model: StorageModel
     @ObservedObject var themeStore: ThemeStore
+    /// Inside the main window: no own background or minimum size.
+    var embedded = false
+    var onOpenUninstaller: (() -> Void)? = nil
     private var theme: Theme { themeStore.theme }
 
     var body: some View {
@@ -20,9 +23,7 @@ struct StorageView: View {
                 .padding(20)
             }
         }
-        .frame(minWidth: 640, minHeight: 520)
-        .background(ThemeBackground(theme: theme))
-        .environment(\.colorScheme, theme.scheme)
+        .modifier(StandaloneChrome(enabled: !embedded, theme: theme, minWidth: 640, minHeight: 520))
     }
 
     // MARK: Overview
@@ -32,9 +33,23 @@ struct StorageView: View {
         let pct = cap.total == 0 ? 0 : Double(cap.used) / Double(cap.total) * 100
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
-                Text("Storage")
-                    .font(.system(size: 20, weight: .bold, design: .rounded))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(embedded ? "Clean Up" : "Storage")
+                        .font(.system(size: embedded ? 24 : 20, weight: .bold, design: .rounded))
+                    if embedded {
+                        Text("See what fills your disk and clear what’s safe to remove")
+                            .font(.system(size: 12)).foregroundStyle(.secondary)
+                    }
+                }
                 Spacer()
+                if let onOpenUninstaller {
+                    Button(action: onOpenUninstaller) {
+                        Label("Uninstall Apps", systemImage: "xmark.bin")
+                            .font(.system(size: 11, weight: .medium))
+                    }
+                    .buttonStyle(.borderless)
+                    .padding(.trailing, 10)
+                }
                 if model.phase == .scanning {
                     HStack(spacing: 6) {
                         ProgressView().controlSize(.small)
@@ -73,8 +88,8 @@ struct StorageView: View {
             }
             .monospacedDigit()
         }
-        .padding(20)
-        .padding(.top, 6)
+        .padding(embedded ? 24 : 20)
+        .padding(.top, embedded ? 0 : 6)
     }
 
     private var fdaBanner: some View {
@@ -330,6 +345,26 @@ private struct Breadcrumb: View {
                 }
                 .buttonStyle(.plain)
             }
+        }
+    }
+}
+
+/// Background, colour scheme and minimum size for a view shown in its own
+/// window; skipped when the view is embedded in the main window.
+struct StandaloneChrome: ViewModifier {
+    let enabled: Bool
+    let theme: Theme
+    var minWidth: CGFloat
+    var minHeight: CGFloat
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                .frame(minWidth: minWidth, minHeight: minHeight)
+                .background(ThemeBackground(theme: theme))
+                .environment(\.colorScheme, theme.scheme)
+        } else {
+            content
         }
     }
 }

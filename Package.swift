@@ -2,14 +2,14 @@
 import PackageDescription
 
 let package = Package(
-    name: "Lumen",
+    name: "Optimizer",
     platforms: [
         .macOS(.v14)
     ],
     targets: [
         .executableTarget(
-            name: "Lumen",
-            path: "Sources/Lumen",
+            name: "Optimizer",
+            path: "Sources/Optimizer",
             swiftSettings: [
                 // Mixed @MainActor AppKit/SwiftUI + plain Mach sampling code.
                 // Swift 5 language mode keeps concurrency checking pragmatic.

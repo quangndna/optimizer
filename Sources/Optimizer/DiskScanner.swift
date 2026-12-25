@@ -141,7 +141,14 @@ final class DiskScanner {
         return rv.isDirectory == true
     }
 
+    /// Each directory runs in its own autorelease pool: Foundation's URL and
+    /// resource-value objects are autoreleased, and without draining them per
+    /// folder a full home scan peaked above 1 GB of memory.
     private func walk(_ url: URL, keepChildren: Bool) -> DiskNode? {
+        autoreleasepool { walkUnpooled(url, keepChildren: keepChildren) }
+    }
+
+    private func walkUnpooled(_ url: URL, keepChildren: Bool) -> DiskNode? {
         if isCancelled { return nil }
         let keys: Set<URLResourceKey> = [
             .isDirectoryKey, .isSymbolicLinkKey,
@@ -229,6 +236,18 @@ final class DiskScanner {
              p(".npm/_cacache"), .delete),
             ("pnpm", "pnpm store", "Restored by the next install",
              p("Library/pnpm/store"), .delete),
+            ("logs", "App logs & crash reports", "Diagnostic files apps write; safe to clear",
+             p("Library/Logs"), .delete),
+            ("gradle", "Gradle caches", "Re-downloaded by the next build",
+             p(".gradle/caches"), .delete),
+            ("bun", "Bun cache", "Restored by the next install",
+             p(".bun/install/cache"), .delete),
+            ("maildl", "Mail attachment copies", "Copies of attachments you opened; the originals stay in Mail",
+             p("Library/Containers/com.apple.mail/Data/Library/Mail Downloads"), .delete),
+            ("iosbackups", "iPhone & iPad backups", "May be your only backup — manage them in Finder",
+             p("Library/Application Support/MobileSync/Backup"), .reveal),
+            ("downloads", "Downloads", "Old installers and archives often pile up here — review first",
+             p("Downloads"), .reveal),
             ("trash", "Trash", "Permanently removes trashed items",
              home.appendingPathComponent(".Trash"), .emptyTrash),
             ("archives", "Xcode Archives", "Your shipped builds — review before removing",
@@ -271,11 +290,17 @@ final class DiskScanner {
             at: url, includingPropertiesForKeys: [.totalFileAllocatedSizeKey, .isRegularFileKey],
             options: [], errorHandler: { _, _ in true }) else { return 0 }
         var total: Int64 = 0
-        for case let f as URL in e {
-            if isCancelled { break }
-            guard let rv = try? f.resourceValues(forKeys: [.totalFileAllocatedSizeKey, .isRegularFileKey]),
-                  rv.isRegularFile == true else { continue }
-            total += Int64(rv.totalFileAllocatedSize ?? 0)
+        var done = false
+        while !done {
+            // Drain autoreleased objects every 2,000 files.
+            autoreleasepool {
+                for _ in 0..<2_000 {
+                    guard !isCancelled, let f = e.nextObject() as? URL else { done = true; return }
+                    guard let rv = try? f.resourceValues(forKeys: [.totalFileAllocatedSizeKey, .isRegularFileKey]),
+                          rv.isRegularFile == true else { continue }
+                    total += Int64(rv.totalFileAllocatedSize ?? 0)
+                }
+            }
         }
         return total
     }
